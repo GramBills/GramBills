@@ -49,6 +49,11 @@ textarea {
   display: none;
 }
 
+.invoice-content,
+.invoice-footer {
+  display: flow-root;
+}
+
 .label-barcode svg {
   width: 100%;
   height: 100%;
@@ -76,6 +81,12 @@ textarea {
   }
 
   .invoice-avoid-break {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .invoice-footer-spacer,
+  .invoice-footer {
     break-inside: avoid;
     page-break-inside: avoid;
   }

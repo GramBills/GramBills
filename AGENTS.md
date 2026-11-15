@@ -187,6 +187,10 @@ Reports:
 - Verified via Chrome CDP print emulation: only the invoice sheet is visible; modal/root hidden; no modal text/buttons.
 - Use Chrome “Save as PDF” to test print layouts without hardware.
 - `formatINRInWords` uses Indian numbering and rounds to 2 decimals before splitting rupees/paise.
+- A4/A5 footer is rendered in normal flow after a measured spacer, so it appears only on the last printed page and sits at the bottom of that page.
+- The printed footer includes `For {shopName}` and `Authorised Signatory` above a blank line for the shop owner's handwritten signature.
+- `InvoicePrintSheet` measures content, table rows, and footer in an off-screen pass, simulates page breaks, and sets `.invoice-footer-spacer` height. `break-inside: avoid` keeps the spacer and footer intact.
+- Verified with 18-, 22-, 24-, 30-, and 40-item A4 invoices: terms footer appeared only on the final page, at the bottom, with content above it. The 40-item invoice produced 4 pages.
 - A4-first hardware decision: monochrome A4 laser printer, exact A4 sticker sheets, USB HID scanner, UPS. Thermal printers optional.
 
 ## Inventory / CSV Notes
@@ -204,7 +208,7 @@ Last full run in this session:
 - `npm run lint` — passed
 - `npm run test -- --run` — 20 files, 92 tests passed
 - `npm run build` — passed
-- Vite build warning: main JS chunk is ~922 kB (gzip ~266 kB). Code-splitting is a possible later optimization, not a blocker.
+- Vite build warning: main JS chunk is ~927 kB (gzip ~267 kB). Code-splitting is a possible later optimization, not a blocker.
 
 Chrome smoke tests completed this session:
 - Created cash bill `INV-2026-0001` for one Havells 9W LED bulb.
@@ -223,6 +227,7 @@ Chrome smoke tests completed this session:
 - Khata payment smoke test completed (headless Chrome via CDP, fresh profile): opened `#/khata`, selected Imran Khan, recorded a ₹500 UPI payment. Verified outstanding ₹2,200 → ₹1,700, `Collected today` ₹500, passbook showed `UPI payment received` `-₹500.00` and `Bal ₹1,700.00`, Toast showed new balance, and IndexedDB had exactly one `payment_received` entry with `amount=500`, `paymentMode=upi`, `balanceAfter=1700`. Script: `/var/folders/wy/7x14s1gx0l52_4dg_f_y51sw0000gn/T/opencode/cdp-khata-smoke.mjs`.
 - PWA offline smoke test completed against `npm run preview` (port 4173, headless Chrome on CDP 9225): service worker active and controlling the page, precache contained index/JS/CSS/manifest/icon, `navigator.onLine=false` after CDP offline emulation, page reloaded offline, and a cash bill was completed with `INV-2026-0001` persisted in IndexedDB (`grandTotal=110`, `status=completed`). No console errors. Script: `/var/folders/wy/7x14s1gx0l52_4dg_f_y51sw0000gn/T/opencode/cdp-pwa-offline.mjs`.
 - Kachha/Pakka GST + percentage discount smoke test passed (dev server, headless Chrome on CDP 9226): 10% item discount on a ₹110 inclusive bulb reduced the total to ₹99 in both Pakka and Kachha; Pakka showed a GST row, Kachha showed `Not charged`, and the stored `non_gst_estimate` invoice had `cgstTotal + sgstTotal = 0`, item tax 0, `discountAmount = 11`, `discountPercent = 10`, `grandTotal = 99`. Script: `/var/folders/wy/7x14s1gx0l52_4dg_f_y51sw0000gn/T/opencode/cdp-tax-smoke.mjs`.
+- A4 footer print smoke test passed (dev server, headless Chrome on CDP 9227): printed normal 1-page, 18-item 2-page, 30-item 3-page, and 40-item 4-page A4 bills. The terms/signature footer appeared only on the final page, at the bottom, and invoice content stayed above it. Scripts: `/var/folders/wy/7x14s1gx0l52_4dg_f_y51sw0000gn/T/opencode/cdp-print-footer-smoke.mjs`, `cdp-print-footer-multipage.mjs`, plus temporary 18/30/40 variants; PDFs: `a4-footer-smoke.pdf`, `a4-footer-multipage.pdf`, `a4-footer-2page.pdf`, `a4-footer-30.pdf`.
 
 ## Pending Work
 
@@ -235,6 +240,7 @@ Chrome smoke tests completed this session:
    - Hinglish translation coverage (inventory screens are still English-only).
    - Code splitting to reduce bundle warning (~922 kB main chunk).
 4. Physical A4/thermal printer output and webcam camera capture still need real-device verification.
+5. Printed signature block is present (`For {shopName}` / `Authorised Signatory`) for the shop owner's handwritten signature. Do not add a digital signature image unless the user asks for it.
 
 ## Environment / Testing Notes
 
@@ -246,6 +252,8 @@ Chrome smoke tests completed this session:
   - `cdp-khata-smoke.mjs` (khata payment smoke test)
   - `cdp-pwa-offline.mjs` (service worker offline smoke test)
   - `cdp-tax-smoke.mjs` (Kachha/Pakka GST smoke test)
+  - `cdp-print-footer-smoke.mjs` (single-page A4 footer print test)
+  - `cdp-print-footer-multipage.mjs` (multi-page A4 footer print test)
   - `cdp-installability.mjs` (PWA installability check)
   - Older Phase 3/4 scripts may be absent; recreate as needed.
 - Headless Chrome launch used for smoke tests (Node v26 has global `WebSocket`):
@@ -260,10 +268,10 @@ Chrome smoke tests completed this session:
 Do not commit unless the user explicitly asks.
 
 Current uncommitted work includes:
-- Kachha/Pakka GST behavior: `src/lib/gst.ts`, `src/features/pos/cart.ts`, `src/features/pos/POSCounterView.tsx`, `src/features/pos/CheckoutModal.tsx`, `src/features/pos/InvoiceReceiptModal.tsx`, `src/features/invoices/InvoiceDetailModal.tsx`, `src/services/invoices.ts`, `src/lib/whatsapp.ts`, `src/lib/gst.test.ts`.
-- Percentage item discount: `src/features/pos/cart.ts`, `src/features/pos/POSCounterView.tsx`, `src/services/invoices.ts`, `src/types/pos.ts`, `src/features/pos/cart.test.ts`; product GST hint in `src/features/inventory/ProductModal.tsx`.
-- Functional eyebrows replacing phase labels: `src/features/settings/ShopSettingsView.tsx`, `src/features/inventory/InventoryView.tsx`, `src/features/barcode/BarcodeStudioView.tsx`, `src/features/khata/KhataLedgerView.tsx`, `src/features/invoices/InvoicesWarrantyView.tsx`, `src/features/reports/ReportsDashboardView.tsx`, `src/components/ModulePlaceholder.tsx`.
+- A4/A5 footer pinning: `src/components/PrintSheets.tsx` (format-specific margins + footer space) and `src/index.css` (`.invoice-footer`, `.invoice-page` fragmentation).
 - `AGENTS.md` updated.
+
+The GST/Kachha behavior, percentage item discounts, and functional page eyebrows are already committed.
 
 ## How To Resume
 

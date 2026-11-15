@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef, useState, type Ref } from 'react';
 import { createPortal } from 'react-dom';
 import type { Invoice, InvoiceItem, ShopSettings } from '../types/pos';
 import { formatDate, formatDateTime } from '../lib/date';
@@ -26,19 +27,49 @@ interface TaxGroup {
 
 const pageSettings: Record<
   InvoicePrintFormat,
-  { page: string; margin: string; width: string; fontSize: string }
+  {
+    page: string;
+    margin: string;
+    pageHeightMm: number;
+    marginTopMm: number;
+    marginBottomMm: number;
+    width: string;
+    fontSize: string;
+  }
 > = {
-  a4: { page: 'A4', margin: '12mm', width: '186mm', fontSize: '10.5px' },
-  a5: { page: 'A5', margin: '8mm', width: '132mm', fontSize: '8.8px' },
+  a4: {
+    page: 'A4',
+    margin: '12mm',
+    pageHeightMm: 297,
+    marginTopMm: 12,
+    marginBottomMm: 12,
+    width: '186mm',
+    fontSize: '10.5px',
+  },
+  a5: {
+    page: 'A5',
+    margin: '8mm',
+    pageHeightMm: 210,
+    marginTopMm: 8,
+    marginBottomMm: 8,
+    width: '132mm',
+    fontSize: '8.8px',
+  },
   thermal_80mm: {
     page: '80mm auto',
     margin: '3mm',
+    pageHeightMm: 0,
+    marginTopMm: 0,
+    marginBottomMm: 0,
     width: '74mm',
     fontSize: '10px',
   },
   thermal_58mm: {
     page: '58mm auto',
     margin: '2mm',
+    pageHeightMm: 0,
+    marginTopMm: 0,
+    marginBottomMm: 0,
     width: '54mm',
     fontSize: '8.5px',
   },
@@ -515,13 +546,15 @@ function InvoicePayment({
 function InvoiceFooter({
   settings,
   invoice,
+  footerRef,
 }: {
   settings: ShopSettings;
   invoice: Invoice;
+  footerRef: Ref<HTMLDivElement>;
 }) {
   return (
-    <>
-      <div className="invoice-avoid-break mt-5 grid grid-cols-[1fr_55mm] gap-6">
+    <div className="invoice-footer" ref={footerRef}>
+      <div className="mt-5 grid grid-cols-[1fr_55mm] gap-6">
         <div>
           <p className="text-[8px] font-bold uppercase tracking-[0.16em] text-slate-500">
             Terms & Conditions
@@ -551,7 +584,7 @@ function InvoiceFooter({
           Thank you for your business.
         </span>
       </footer>
-    </>
+    </div>
   );
 }
 
@@ -727,9 +760,122 @@ export function InvoicePrintSheet({
   const page = pageSettings[format];
   const compact = format === 'thermal_80mm' || format === 'thermal_58mm';
   const showTax = invoice.invoiceType === 'gst_tax_invoice';
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const footerRef = useRef<HTMLDivElement>(null);
+  const [footerSpacer, setFooterSpacer] = useState(0);
+
+  useLayoutEffect(() => {
+    if (compact) {
+      setFooterSpacer(0);
+      return;
+    }
+    const sheet = sheetRef.current;
+    const content = contentRef.current;
+    const footer = footerRef.current;
+    if (!sheet || !content || !footer) return;
+
+    const previousStyle = sheet.getAttribute('style');
+    sheet.style.display = 'block';
+    sheet.style.position = 'absolute';
+    sheet.style.left = '-10000px';
+    sheet.style.top = '0';
+    sheet.style.visibility = 'hidden';
+
+    const contentRect = content.getBoundingClientRect();
+    const contentHeight = contentRect.height;
+    const footerHeight = footer.getBoundingClientRect().height;
+
+    const table = content.querySelector('table');
+    const tableTop = table
+      ? table.getBoundingClientRect().top - contentRect.top
+      : contentHeight;
+    const tableHeaderHeight = table
+      ? (table.querySelector('thead')?.getBoundingClientRect().height ?? 0)
+      : 0;
+    const rowHeights = table
+      ? Array.from(table.querySelectorAll('tbody tr')).map(
+          (row) => row.getBoundingClientRect().height,
+        )
+      : [];
+    const tableBottom = table
+      ? table.getBoundingClientRect().bottom - contentRect.top
+      : contentHeight;
+    let previousBottom = tableBottom;
+    const postItems = table
+      ? Array.from(content.children)
+          .filter((element) => element !== table)
+          .map((element) => {
+            const rect = element.getBoundingClientRect();
+            const top = rect.top - contentRect.top;
+            if (top < tableBottom - 1) return null;
+            const gap = Math.max(0, top - previousBottom);
+            previousBottom = rect.bottom - contentRect.top;
+            return { gap, height: rect.height };
+          })
+          .filter(
+            (item): item is { gap: number; height: number } => item !== null,
+          )
+      : [];
+
+    if (previousStyle === null) sheet.removeAttribute('style');
+    else sheet.setAttribute('style', previousStyle);
+
+    const pageContentHeight =
+      (page.pageHeightMm - page.marginTopMm - page.marginBottomMm) *
+      (96 / 25.4);
+    if (pageContentHeight <= 0 || footerHeight <= 0) {
+      setFooterSpacer(0);
+      return;
+    }
+
+    let usedHeight = tableTop;
+    if (usedHeight > pageContentHeight) {
+      usedHeight %= pageContentHeight;
+    }
+
+    if (table) {
+      if (rowHeights.length === 0) {
+        if (usedHeight + tableHeaderHeight > pageContentHeight) {
+          usedHeight = 0;
+        }
+        usedHeight += tableHeaderHeight;
+      }
+      let headerPlaced = false;
+      for (const rowHeight of rowHeights) {
+        if (!headerPlaced) {
+          if (usedHeight + tableHeaderHeight + rowHeight > pageContentHeight) {
+            usedHeight = 0;
+          }
+          usedHeight += tableHeaderHeight;
+          headerPlaced = true;
+        } else if (usedHeight + rowHeight > pageContentHeight) {
+          usedHeight = 0;
+          usedHeight += tableHeaderHeight;
+        }
+        usedHeight += rowHeight;
+      }
+    }
+
+    for (const item of postItems) {
+      if (usedHeight + item.gap + item.height > pageContentHeight) {
+        usedHeight = item.height % pageContentHeight;
+      } else {
+        usedHeight += item.gap + item.height;
+      }
+    }
+
+    const footerFits = usedHeight + footerHeight <= pageContentHeight;
+    const spacer =
+      (footerFits
+        ? pageContentHeight - footerHeight - usedHeight
+        : pageContentHeight - footerHeight) - 2;
+
+    setFooterSpacer(Math.max(0, Math.round(spacer * 100) / 100));
+  }, [compact, format, invoice, page, qrDataUrl, settings]);
 
   return createPortal(
-    <div className="invoice-print-sheet print-only">
+    <div className="invoice-print-sheet print-only" ref={sheetRef}>
       <style>{`@page { size: ${page.page}; margin: ${page.margin}; }`}</style>
       {compact ? (
         <CompactInvoice
@@ -742,23 +888,33 @@ export function InvoicePrintSheet({
           className="invoice-page bg-white text-slate-900"
           style={{ width: page.width, fontSize: page.fontSize }}
         >
-          <InvoiceHeader invoice={invoice} settings={settings} />
-          <InvoiceMeta invoice={invoice} />
-          <InvoiceItemsTable invoice={invoice} showTax={showTax} />
-          <div className="mt-4 flex items-start gap-4">
-            <div className="min-w-0 flex-1">
-              {showTax ? <InvoiceTaxSummary invoice={invoice} /> : null}
+          <div className="invoice-content" ref={contentRef}>
+            <InvoiceHeader invoice={invoice} settings={settings} />
+            <InvoiceMeta invoice={invoice} />
+            <InvoiceItemsTable invoice={invoice} showTax={showTax} />
+            <div className="mt-4 flex items-start gap-4">
+              <div className="min-w-0 flex-1">
+                {showTax ? <InvoiceTaxSummary invoice={invoice} /> : null}
+              </div>
+              <div className="w-[62mm] shrink-0">
+                <InvoiceTotals invoice={invoice} showTax={showTax} />
+              </div>
             </div>
-            <div className="w-[62mm] shrink-0">
-              <InvoiceTotals invoice={invoice} showTax={showTax} />
-            </div>
+            <InvoicePayment
+              invoice={invoice}
+              settings={settings}
+              qrDataUrl={qrDataUrl}
+            />
           </div>
-          <InvoicePayment
-            invoice={invoice}
-            settings={settings}
-            qrDataUrl={qrDataUrl}
+          <div
+            className="invoice-footer-spacer"
+            style={{ height: `${footerSpacer}px` }}
           />
-          <InvoiceFooter settings={settings} invoice={invoice} />
+          <InvoiceFooter
+            settings={settings}
+            invoice={invoice}
+            footerRef={footerRef}
+          />
         </article>
       )}
     </div>,
